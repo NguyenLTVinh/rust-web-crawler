@@ -1,6 +1,7 @@
 use clap::Parser;
 use dashmap::DashSet;
 use fnv::FnvHasher;
+use headless_chrome::{Browser, LaunchOptions};
 use reqwest::Client;
 use rusqlite::{params, Connection, Result};
 use scraper::{Html, Selector};
@@ -17,6 +18,8 @@ use url::Url;
 struct Args {
     #[arg(short, long)]
     seed: String,
+    #[arg(long, default_value_t = false)]
+    dynamic: bool,
 }
 
 #[derive(Debug)]
@@ -44,7 +47,7 @@ impl Queue {
 
     async fn enqueue(&self, url: String) {
         let mut inner = self.inner.write().await;
-        if self.max_size.map_or(true, |max| inner.elements.len() < max) {
+        if self.max_size.is_none_or(|max| inner.elements.len() < max) {
             println!("Enqueueing URL: {}", url);
             inner.elements.push_back(url);
             inner.total_queued += 1;
@@ -115,6 +118,15 @@ struct Webpage {
     content: String,
 }
 
+lazy_static::lazy_static! {
+    static ref BROWSER: Arc<Browser> = Arc::new(
+        Browser::new(LaunchOptions {
+            headless: true,
+            ..Default::default()
+        }).expect("Failed to launch headless Chrome")
+    );
+}
+
 fn hash_url(url: &str) -> u64 {
     let mut hasher = FnvHasher::default();
     hasher.write(url.as_bytes());
@@ -127,7 +139,7 @@ fn normalize_url(raw_url: &str) -> Option<String> {
     Some(url.to_string())
 }
 
-async fn fetch_page(url: &str) -> Vec<u8> {
+async fn fetch_page_static(url: &str) -> Vec<u8> {
     let client = Client::new();
     match client.get(url).send().await {
         Ok(resp) => match resp.bytes().await {
@@ -141,6 +153,31 @@ async fn fetch_page(url: &str) -> Vec<u8> {
             eprintln!("Failed to fetch {}: {}", url, e);
             vec![]
         }
+    }
+}
+
+async fn fetch_page_dynamic(url: &str) -> Vec<u8> {
+    let url = url.to_string();
+    tokio::task::spawn_blocking(move || {
+        let browser = &*BROWSER;
+        let tab = browser.new_tab().ok()?;
+
+        tab.navigate_to(&url).ok()?;
+        tab.wait_until_navigated().ok()?;
+
+        let content = tab.get_content().ok()?;
+        Some(content.into_bytes())
+    })
+    .await
+    .unwrap_or(None)
+    .unwrap_or_else(Vec::new)
+}
+
+async fn fetch_page(url: &str, dynamic: bool) -> Vec<u8> {
+    if dynamic {
+        fetch_page_dynamic(url).await
+    } else {
+        fetch_page_static(url).await
     }
 }
 
@@ -314,7 +351,7 @@ async fn main() -> rusqlite::Result<()> {
 
                 tasks.spawn(async move {
                     crawled_clone.add(&url);
-                    let content = fetch_page(&url).await;
+                    let content = fetch_page(&url, args.dynamic).await;
                     if !content.is_empty() {
                         let webpage = parse_html(
                             url.clone(),
