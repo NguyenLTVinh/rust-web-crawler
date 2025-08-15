@@ -1,0 +1,5 @@
+max_width = 100
+chain_width = 0
+hard_tabs = false
+tab_spaces = 4
+merge_derives = false

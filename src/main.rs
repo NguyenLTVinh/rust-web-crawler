@@ -46,10 +46,23 @@ impl Queue {
     }
 
     async fn enqueue(&self, url: String) {
-        let mut inner = self.inner.write().await;
-        if self.max_size.is_none_or(|max| inner.elements.len() < max) {
+        let mut inner = self
+            .inner
+            .write()
+            .await;
+        if self
+            .max_size
+            .is_none_or(|max| {
+                inner
+                    .elements
+                    .len()
+                    < max
+            })
+        {
             println!("Enqueueing URL: {}", url);
-            inner.elements.push_back(url);
+            inner
+                .elements
+                .push_back(url);
             inner.total_queued += 1;
         } else {
             println!("Queue full, skipping URL: {}", url);
@@ -57,8 +70,13 @@ impl Queue {
     }
 
     async fn dequeue(&self) -> Option<String> {
-        let mut inner = self.inner.write().await;
-        let url = inner.elements.pop_front();
+        let mut inner = self
+            .inner
+            .write()
+            .await;
+        let url = inner
+            .elements
+            .pop_front();
         if let Some(ref u) = url {
             println!("Dequeued URL: {}", u);
         }
@@ -66,12 +84,20 @@ impl Queue {
     }
 
     async fn size(&self) -> usize {
-        let inner = self.inner.read().await;
-        inner.elements.len()
+        let inner = self
+            .inner
+            .read()
+            .await;
+        inner
+            .elements
+            .len()
     }
 
     async fn total_queued(&self) -> usize {
-        let inner = self.inner.read().await;
+        let inner = self
+            .inner
+            .read()
+            .await;
         inner.total_queued
     }
 }
@@ -93,21 +119,24 @@ impl CrawledSet {
     fn add(&self, url: &str) {
         if let Some(normalized) = normalize_url(url) {
             let hash = hash_url(&normalized);
-            self.data.insert(hash);
+            self.data
+                .insert(hash);
         }
     }
 
     fn contains(&self, url: &str) -> bool {
         if let Some(normalized) = normalize_url(url) {
             let hash = hash_url(&normalized);
-            self.data.contains(&hash)
+            self.data
+                .contains(&hash)
         } else {
             false
         }
     }
 
     fn size(&self) -> usize {
-        self.data.len()
+        self.data
+            .len()
     }
 }
 
@@ -141,8 +170,15 @@ fn normalize_url(raw_url: &str) -> Option<String> {
 
 async fn fetch_page_static(url: &str) -> Vec<u8> {
     let client = Client::new();
-    match client.get(url).send().await {
-        Ok(resp) => match resp.bytes().await {
+    match client
+        .get(url)
+        .send()
+        .await
+    {
+        Ok(resp) => match resp
+            .bytes()
+            .await
+        {
             Ok(bytes) => bytes.to_vec(),
             Err(e) => {
                 eprintln!("Failed to read bytes from {}: {}", url, e);
@@ -160,12 +196,18 @@ async fn fetch_page_dynamic(url: &str) -> Vec<u8> {
     let url = url.to_string();
     tokio::task::spawn_blocking(move || {
         let browser = &*BROWSER;
-        let tab = browser.new_tab().ok()?;
+        let tab = browser
+            .new_tab()
+            .ok()?;
 
-        tab.navigate_to(&url).ok()?;
-        tab.wait_until_navigated().ok()?;
+        tab.navigate_to(&url)
+            .ok()?;
+        tab.wait_until_navigated()
+            .ok()?;
 
-        let content = tab.get_content().ok()?;
+        let content = tab
+            .get_content()
+            .ok()?;
         Some(content.into_bytes())
     })
     .await
@@ -182,13 +224,17 @@ async fn fetch_page(url: &str, dynamic: bool) -> Vec<u8> {
 }
 
 fn get_href(curr_url: &str, element: &scraper::element_ref::ElementRef) -> Option<String> {
-    let href = element.value().attr("href")?;
+    let href = element
+        .value()
+        .attr("href")?;
     let href = href.trim();
     if href.is_empty() {
         return None;
     }
     let base = Url::parse(curr_url).ok()?;
-    let resolved = base.join(href).ok()?;
+    let resolved = base
+        .join(href)
+        .ok()?;
     Some(resolved.to_string())
 }
 
@@ -213,13 +259,22 @@ async fn parse_html(
         let title = document
             .select(&title_selector)
             .next()
-            .map(|el| el.text().collect::<Vec<_>>().join(" "))
+            .map(|el| {
+                el.text()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
             .unwrap_or_default();
 
         let content = document
             .select(&body_selector)
             .next()
-            .map(|el| el.text().take(500).collect::<Vec<_>>().join(" "))
+            .map(|el| {
+                el.text()
+                    .take(500)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
             .unwrap_or_default()
             .trim()
             .to_string();
@@ -257,7 +312,8 @@ async fn parse_html(
             if let Ok(parsed) = Url::parse(&href) {
                 if let Some(host) = parsed.host_str() {
                     if host == allowed_domain {
-                        q.enqueue(href).await;
+                        q.enqueue(href)
+                            .await;
                     } else {
                         println!("Skipping external link: {}", href);
                     }
@@ -295,7 +351,10 @@ impl Database {
     }
 
     fn insert_webpage(&self, page: Webpage) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self
+            .conn
+            .lock()
+            .unwrap();
         conn.execute(
             "INSERT OR IGNORE INTO webpages (url, title, content) VALUES (?1, ?2, ?3)",
             params![page.url, page.title, page.content],
@@ -322,13 +381,18 @@ async fn main() -> rusqlite::Result<()> {
     let queue = Queue::new(Some(10000));
     let crawled = CrawledSet::new();
 
-    queue.enqueue(seed.clone()).await;
+    queue
+        .enqueue(seed.clone())
+        .await;
 
     let (tx, mut rx) = mpsc::channel::<Webpage>(100);
 
     let db_clone = db.clone();
-    tokio::task::spawn_blocking(move || {
-        while let Some(page) = rx.blocking_recv() {
+    tokio::spawn(async move {
+        while let Some(page) = rx
+            .recv()
+            .await
+        {
             if let Err(e) = db_clone.insert_webpage(page) {
                 eprintln!("Failed to insert webpage: {}", e);
             }
@@ -343,7 +407,10 @@ async fn main() -> rusqlite::Result<()> {
 
     while crawled.size() < max_crawled {
         while tasks.len() < concurrency {
-            if let Some(url) = queue.dequeue().await {
+            if let Some(url) = queue
+                .dequeue()
+                .await
+            {
                 let queue_clone = queue.clone();
                 let crawled_clone = crawled.clone();
                 let tx_clone = tx.clone();
@@ -361,7 +428,11 @@ async fn main() -> rusqlite::Result<()> {
                             &allowed_domain_clone,
                         )
                         .await;
-                        if tx_clone.send(webpage).await.is_err() {
+                        if tx_clone
+                            .send(webpage)
+                            .await
+                            .is_err()
+                        {
                             eprintln!("Failed to send webpage to DB task");
                         }
                     }
@@ -375,7 +446,10 @@ async fn main() -> rusqlite::Result<()> {
             break;
         }
 
-        if let Some(res) = tasks.join_next().await {
+        if let Some(res) = tasks
+            .join_next()
+            .await
+        {
             if res.is_err() {
                 eprintln!("Crawl task failed");
             }
@@ -383,8 +457,18 @@ async fn main() -> rusqlite::Result<()> {
     }
 
     println!("\n------------------CRAWLER STATS------------------");
-    println!("Total queued: {}", queue.total_queued().await);
-    println!("Queue size: {}", queue.size().await);
+    println!(
+        "Total queued: {}",
+        queue
+            .total_queued()
+            .await
+    );
+    println!(
+        "Queue size: {}",
+        queue
+            .size()
+            .await
+    );
     println!("Crawled size: {}", crawled.size());
     println!(
         "Time elapsed: {} seconds",
